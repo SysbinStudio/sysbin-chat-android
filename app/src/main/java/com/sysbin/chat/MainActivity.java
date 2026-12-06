@@ -11,6 +11,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.provider.MediaStore;
 import android.util.Log;
+import android.webkit.JavascriptInterface;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.Window;
@@ -36,6 +37,8 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.json.JSONObject;
+
 public class MainActivity extends AppCompatActivity {
 
     private static final String TAG = "SysbinChat";
@@ -44,6 +47,7 @@ public class MainActivity extends AppCompatActivity {
 
     private WebView webView;
     private ProgressBar progressBar;
+    private String pendingConversation = "";
 
     /** 文件选择器回调（Web 端 <input type="file"> 触发） */
     private ValueCallback<Uri[]> filePathCallback;
@@ -72,6 +76,10 @@ public class MainActivity extends AppCompatActivity {
         }
 
         setContentView(R.layout.activity_main);
+
+        NotificationHelper.createChannels(this);
+        pendingConversation = getIntent().getStringExtra("conversation");
+        if (pendingConversation == null) pendingConversation = "";
 
         webView = findViewById(R.id.webview);
         progressBar = findViewById(R.id.progress);
@@ -107,12 +115,14 @@ public class MainActivity extends AppCompatActivity {
 
         // User-Agent 加上标识，方便后端识别（不影响功能）
         String ua = settings.getUserAgentString();
-        settings.setUserAgentString(ua + " SysbinChatAndroid/1.0");
+        settings.setUserAgentString(ua + " SysbinChatAndroid/1.1");
 
         // 深色模式：让 WebView 跟随系统主题（Web 端支持明暗切换）
         if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK)) {
             WebSettingsCompat.setForceDark(settings, WebSettingsCompat.FORCE_DARK_OFF);
         }
+
+        webView.addJavascriptInterface(new NativeBridge(), "SysbinAndroid");
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
@@ -140,6 +150,7 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 progressBar.setVisibility(View.GONE);
+                dispatchPendingConversation();
             }
         });
 
@@ -260,6 +271,7 @@ public class MainActivity extends AppCompatActivity {
     private void requestRuntimePermissions() {
         List<String> needed = new ArrayList<>();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            needed.add(Manifest.permission.POST_NOTIFICATIONS);
             needed.add(Manifest.permission.READ_MEDIA_IMAGES);
             needed.add(Manifest.permission.READ_MEDIA_VIDEO);
             needed.add(Manifest.permission.READ_MEDIA_AUDIO);
@@ -287,6 +299,46 @@ public class MainActivity extends AppCompatActivity {
         // 权限结果不影响 WebView 加载；用户可在系统设置里后续授权
     }
 
+    /** 网页只在登录成功、退出登录和切换会话时调用，不在 JS 中执行网络请求。 */
+    private final class NativeBridge {
+        @JavascriptInterface
+        public void startMessageSync(String token, String userId) {
+            if (token == null || token.isEmpty() || userId == null || userId.isEmpty()) return;
+            MessageSyncService.saveSession(MainActivity.this, token, userId);
+            MessageSyncService.start(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public void stopMessageSync() {
+            MessageSyncService.stop(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public void setActiveConversation(String conversation) {
+            MessageSyncService.setActiveConversation(MainActivity.this, conversation);
+        }
+    }
+
+    private void dispatchPendingConversation() {
+        if (pendingConversation.isEmpty() || webView == null) return;
+        String conversation = pendingConversation;
+        pendingConversation = "";
+        String script = "window.dispatchEvent(new CustomEvent('sysbin-open-conversation',{detail:"
+                + JSONObject.quote(conversation) + "}));";
+        webView.evaluateJavascript(script, null);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        String conversation = intent.getStringExtra("conversation");
+        if (conversation != null && !conversation.isEmpty()) {
+            pendingConversation = conversation;
+            dispatchPendingConversation();
+        }
+    }
+
     // 返回键：先让 WebView 回退历史，到底部再退出
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
@@ -299,6 +351,7 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onPause() {
+        MessageSyncService.setVisible(this, false);
         super.onPause();
         webView.onPause();
     }
@@ -306,7 +359,10 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        MessageSyncService.setVisible(this, true);
+        MessageSyncService.start(this);
         webView.onResume();
+        dispatchPendingConversation();
     }
 
     @Override
