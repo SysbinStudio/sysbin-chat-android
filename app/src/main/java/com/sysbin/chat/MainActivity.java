@@ -50,6 +50,7 @@ public class MainActivity extends AppCompatActivity {
     private WebView webView;
     private ProgressBar progressBar;
     private String pendingConversation = "";
+    private String pendingConversationName = "";
     private final Handler sessionHandler = new Handler(Looper.getMainLooper());
     private final Runnable sessionProbe = new Runnable() {
         @Override public void run() {
@@ -89,6 +90,8 @@ public class MainActivity extends AppCompatActivity {
         NotificationHelper.createChannels(this);
         pendingConversation = getIntent().getStringExtra("conversation");
         if (pendingConversation == null) pendingConversation = "";
+        pendingConversationName = getIntent().getStringExtra("conversationName");
+        if (pendingConversationName == null) pendingConversationName = "";
 
         webView = findViewById(R.id.webview);
         progressBar = findViewById(R.id.progress);
@@ -102,13 +105,18 @@ public class MainActivity extends AppCompatActivity {
     /** 兼容尚未更新的线上网页：直接从 WebView 同步登录状态，8 秒探测一次。 */
     private void probeWebSession() {
         if (webView == null) return;
-        String script = "(function(){try{var t=localStorage.getItem('chat-token');"
+        String script = "(function(){"
+                + "try{var app=document.getElementById('app'),heading=document.getElementById('chatName');"
+                + "var open=!!(app&&app.classList.contains('chat-open'));"
+                + "SysbinAndroid.setActiveConversationName(open&&heading?heading.textContent:'');}"
+                + "catch(e){}"
+                + "try{var t=localStorage.getItem('chat-token');"
                 + "if(!t){SysbinAndroid.stopMessageSync();return;}"
                 + "fetch('api.php',{method:'POST',headers:{'Content-Type':'application/json',"
                 + "'Authorization':'Bearer '+t},body:'{\"action\":\"me\"}'})"
                 + ".then(function(r){return r.json();}).then(function(d){"
-                + "if(d.ok){SysbinAndroid.startMessageSync(t,d.user.id);}}).catch(function(){});"
-                + "}catch(e){}})();";
+                + "if(d.ok){SysbinAndroid.startMessageSync(t,d.user.id);}}).catch(function(){});}"
+                + "catch(e){}})();";
         webView.evaluateJavascript(script, null);
     }
 
@@ -338,6 +346,11 @@ public class MainActivity extends AppCompatActivity {
         }
 
         @JavascriptInterface
+        public void setActiveConversationName(String name) {
+            MessageSyncService.setActiveConversationName(MainActivity.this, name);
+        }
+
+        @JavascriptInterface
         public void setActiveConversation(String conversation) {
             MessageSyncService.setActiveConversation(MainActivity.this, conversation);
         }
@@ -346,10 +359,35 @@ public class MainActivity extends AppCompatActivity {
     private void dispatchPendingConversation() {
         if (pendingConversation.isEmpty() || webView == null) return;
         String conversation = pendingConversation;
+        String conversationName = pendingConversationName;
         pendingConversation = "";
+        pendingConversationName = "";
         String script = "window.dispatchEvent(new CustomEvent('sysbin-open-conversation',{detail:"
                 + JSONObject.quote(conversation) + "}));";
         webView.evaluateJavascript(script, null);
+        // 旧版线上网页没有事件监听时，按会话名称点击列表项作为回退。
+        sessionHandler.postDelayed(() -> openConversationFallback(conversationName, 0), 500);
+    }
+
+    private void openConversationFallback(String name, int attempt) {
+        if (name == null || name.isEmpty() || webView == null) return;
+        String script = "(function(){var target=" + JSONObject.quote(name) + ";"
+                + "var app=document.getElementById('app'),heading=document.getElementById('chatName');"
+                + "if(!app||!heading)return false;"
+                + "if(app.classList.contains('chat-open')&&heading.textContent===target)return true;"
+                + "if(app.classList.contains('chat-open'))document.getElementById('backBtn').click();"
+                + "var tab=document.querySelector('.rail-btn[data-view=\"chats\"]');if(tab)tab.click();"
+                + "var search=document.getElementById('listSearch');"
+                + "if(search&&search.value){search.value='';search.dispatchEvent(new Event('input',{bubbles:true}));}"
+                + "var items=document.querySelectorAll('#convList .list-item');"
+                + "for(var i=0;i<items.length;i++){var n=items[i].querySelector('.item-name');"
+                + "if(n&&(n.textContent===target||n.textContent.indexOf(target+' (')===0)){items[i].click();return true;}}"
+                + "return false;})();";
+        webView.evaluateJavascript(script, result -> {
+            if (!"true".equals(result) && attempt < 20) {
+                sessionHandler.postDelayed(() -> openConversationFallback(name, attempt + 1), 500);
+            }
+        });
     }
 
     @Override
@@ -359,6 +397,8 @@ public class MainActivity extends AppCompatActivity {
         String conversation = intent.getStringExtra("conversation");
         if (conversation != null && !conversation.isEmpty()) {
             pendingConversation = conversation;
+            pendingConversationName = intent.getStringExtra("conversationName");
+            if (pendingConversationName == null) pendingConversationName = "";
             dispatchPendingConversation();
         }
     }

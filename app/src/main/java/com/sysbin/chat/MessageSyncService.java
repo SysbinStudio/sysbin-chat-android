@@ -38,6 +38,7 @@ public class MessageSyncService extends Service {
     private static final String KEY_INITIALIZED = "initialized";
     private static final String KEY_VISIBLE = "visible";
     private static final String KEY_ACTIVE = "active";
+    private static final String KEY_ACTIVE_NAME = "active_name";
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -66,6 +67,10 @@ public class MessageSyncService extends Service {
     static void setActiveConversation(Context context, String conversation) {
         prefs(context).edit().putString(KEY_ACTIVE, conversation == null ? "" : conversation).apply();
         NotificationHelper.cancelConversation(context, conversation);
+    }
+
+    static void setActiveConversationName(Context context, String name) {
+        prefs(context).edit().putString(KEY_ACTIVE_NAME, name == null ? "" : name).apply();
     }
 
     static boolean hasSession(Context context) {
@@ -197,10 +202,14 @@ public class MessageSyncService extends Service {
         if (muted && !mentioned) return;
 
         String from = message.optString("fromName", "好友");
+        String activeName = preferences.getString(KEY_ACTIVE_NAME, "");
+        if (visible && !activeName.isEmpty()
+                && (activeName.equals(conversationName) || activeName.equals(from))) return;
         String title = conversation.startsWith("g:") && !conversationName.isEmpty()
                 ? conversationName + " · " + from : from;
         String text = preview(message);
-        NotificationHelper.showMessage(this, message.optInt("id"), conversation, title, text);
+        String targetName = conversationName.isEmpty() ? from : conversationName;
+        NotificationHelper.showMessage(this, message.optInt("id"), conversation, targetName, title, text);
     }
 
     private ConversationInfo loadConversations(String token) {

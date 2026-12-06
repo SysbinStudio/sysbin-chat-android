@@ -61,7 +61,7 @@ final class NotificationHelper {
     }
 
     static void showMessage(Context context, int messageId, String conversationId,
-                            String title, String text) {
+                            String conversationName, String title, String text) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
                 && ActivityCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED) {
@@ -70,6 +70,7 @@ final class NotificationHelper {
         Intent intent = new Intent(context, MainActivity.class);
         intent.setAction("com.sysbin.chat.OPEN_CONVERSATION");
         intent.putExtra("conversation", conversationId);
+        intent.putExtra("conversationName", conversationName);
         intent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent pendingIntent = PendingIntent.getActivity(context, conversationId.hashCode(), intent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
