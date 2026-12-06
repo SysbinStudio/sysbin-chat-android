@@ -9,6 +9,8 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.MediaStore;
 import android.util.Log;
 import android.webkit.JavascriptInterface;
@@ -48,6 +50,13 @@ public class MainActivity extends AppCompatActivity {
     private WebView webView;
     private ProgressBar progressBar;
     private String pendingConversation = "";
+    private final Handler sessionHandler = new Handler(Looper.getMainLooper());
+    private final Runnable sessionProbe = new Runnable() {
+        @Override public void run() {
+            probeWebSession();
+            sessionHandler.postDelayed(this, 8000);
+        }
+    };
 
     /** 文件选择器回调（Web 端 <input type="file"> 触发） */
     private ValueCallback<Uri[]> filePathCallback;
@@ -87,6 +96,20 @@ public class MainActivity extends AppCompatActivity {
         configureWebView();
         requestRuntimePermissions();
         webView.loadUrl(CHAT_URL);
+        sessionHandler.postDelayed(sessionProbe, 2000);
+    }
+
+    /** 兼容尚未更新的线上网页：直接从 WebView 同步登录状态，8 秒探测一次。 */
+    private void probeWebSession() {
+        if (webView == null) return;
+        String script = "(function(){try{var t=localStorage.getItem('chat-token');"
+                + "if(!t){SysbinAndroid.stopMessageSync();return;}"
+                + "fetch('api.php',{method:'POST',headers:{'Content-Type':'application/json',"
+                + "'Authorization':'Bearer '+t},body:'{\"action\":\"me\"}'})"
+                + ".then(function(r){return r.json();}).then(function(d){"
+                + "if(d.ok){SysbinAndroid.startMessageSync(t,d.user.id);}}).catch(function(){});"
+                + "}catch(e){}})();";
+        webView.evaluateJavascript(script, null);
     }
 
     private void configureWebView() {
@@ -150,6 +173,7 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 progressBar.setVisibility(View.GONE);
+                probeWebSession();
                 dispatchPendingConversation();
             }
         });
@@ -367,6 +391,7 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        sessionHandler.removeCallbacksAndMessages(null);
         if (webView != null) {
             webView.destroy();
         }

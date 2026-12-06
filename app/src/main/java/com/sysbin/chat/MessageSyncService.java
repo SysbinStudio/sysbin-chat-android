@@ -43,6 +43,7 @@ public class MessageSyncService extends Service {
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private boolean polling = false;
     private boolean running = true;
+    private static boolean alive = false;
 
     private final Runnable pollTask = new Runnable() {
         @Override public void run() {
@@ -67,14 +68,19 @@ public class MessageSyncService extends Service {
         NotificationHelper.cancelConversation(context, conversation);
     }
 
-    static void start(Context context) {
+    static boolean hasSession(Context context) {
         String token = prefs(context).getString(KEY_TOKEN, "");
-        if (token == null || token.isEmpty()) return;
+        return token != null && !token.isEmpty();
+    }
+
+    static void start(Context context) {
+        if (!hasSession(context) || alive) return;
         Intent intent = new Intent(context, MessageSyncService.class);
         androidx.core.content.ContextCompat.startForegroundService(context, intent);
     }
 
     static void stop(Context context) {
+        if (!hasSession(context) && !alive) return;
         prefs(context).edit().clear().apply();
         context.stopService(new Intent(context, MessageSyncService.class));
         NotificationManagerCompat.from(context).cancelAll();
@@ -82,6 +88,7 @@ public class MessageSyncService extends Service {
 
     @Override public void onCreate() {
         super.onCreate();
+        alive = true;
         NotificationHelper.createChannels(this);
         startForeground(NotificationHelper.SYNC_NOTIFICATION_ID,
                 NotificationHelper.buildSyncNotification(this));
@@ -272,6 +279,7 @@ public class MessageSyncService extends Service {
     }
 
     @Override public void onDestroy() {
+        alive = false;
         running = false;
         handler.removeCallbacksAndMessages(null);
         executor.shutdownNow();
