@@ -20,8 +20,7 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      # ubuntu-latest runner 已预装 Android SDK，无需额外 setup
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
